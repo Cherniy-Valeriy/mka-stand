@@ -1,0 +1,8 @@
+{
+  "name": "mka-stand",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --check site/app.js && node --test"
+  }
+}

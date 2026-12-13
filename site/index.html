@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Съёмка Земли · Пульт МКА</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="mast">
+    <div><p class="overline">КубГУ / учебная миссия</p><h1>Пульт МКА</h1></div>
+    <div class="mast-info"><span>Время сценария, UTC</span><strong id="clock">—</strong></div>
+  </header>
+  <main>
+    <div class="mission-head">
+      <div><p class="overline">Оптическая съёмка · CubeSat 3U</p><h2>Краснодарское водохранилище</h2></div>
+      <div class="tools">
+        <label for="scenario">Сценарий</label>
+        <select id="scenario">
+          <option value="normal">Штатный</option>
+          <option value="low_power">Низкий заряд</option>
+          <option value="interrupted">Обрыв при выгрузке</option>
+        </select>
+        <button id="reset" class="secondary">Начать заново</button>
+      </div>
+    </div>
+    <p id="error" role="alert"></p>
+    <section class="pane attitude-pane" aria-labelledby="attitude-title">
+      <div class="section-head">
+        <h3 id="attitude-title">Управление ориентацией</h3>
+        <span id="attitude-status" class="tag">Ожидание сеанса</span>
+      </div>
+      <div class="attitude-grid">
+        <div>
+          <canvas id="attitude-chart" width="1000" height="250" role="img" aria-label="График заданного и измеренного углов относительно надира"></canvas>
+          <div class="map-footer">
+            <span><i class="swatch orbit"></i>Фактический угол</span>
+            <span><i class="swatch target"></i>Заданный угол</span>
+            <span class="cartography">Отсчёт от надира, одна ось</span>
+          </div>
+        </div>
+        <div class="attitude-controls">
+          <dl id="attitude-readouts" class="readouts"></dl>
+          <form id="attitude-form">
+            <label for="angle">Задать угол, °</label>
+            <div class="angle-entry">
+              <input id="angle" type="number" min="-25" max="25" step="0.5" value="15" required>
+              <button id="send-angle" disabled>Передать команду</button>
+            </div>
+          </form>
+          <p id="attitude-help" class="caption"></p>
+        </div>
+      </div>
+    </section>
+    <div class="workbench">
+      <section class="pane map-pane" aria-labelledby="map-title">
+        <div class="section-head"><h3 id="map-title">Орбита и район съёмки</h3><span class="tag">Прогноз SGP4</span></div>
+        <canvas id="map" width="1030" height="480" role="img" aria-label="Карта участка, станции и траектории МКА"></canvas>
+        <div class="map-footer">
+          <span><i class="swatch orbit"></i>Трасса</span>
+          <span><i class="swatch target"></i>Участок</span>
+          <span><i class="swatch station"></i>Станция</span>
+          <span class="cartography">Береговые линии Natural Earth</span>
+        </div>
+        <p id="epoch" class="caption"></p>
+      </section>
+      <aside class="pane board" aria-labelledby="board-title">
+        <div class="section-head"><h3 id="board-title">Связь и борт</h3><span id="contact" class="tag">—</span></div>
+        <dl id="coordinates" class="readouts"></dl>
+        <div class="rule"></div>
+        <p id="packet" class="caption">Ожидание телеметрии</p>
+        <dl id="telemetry" class="readouts"></dl>
+      </aside>
+    </div>
+    <section class="pane schedule" aria-labelledby="schedule-title">
+      <div class="section-head"><h3 id="schedule-title">План операции</h3><span class="caption">Расписание в UTC</span></div>
+      <ol id="timeline" class="timeline"></ol>
+      <div class="next">
+        <span id="next-label">—</span><button id="next" disabled>Следующее событие</button>
+      </div>
+    </section>
+    <div class="workbench lower">
+      <section class="pane" aria-labelledby="task-title">
+        <div class="section-head"><h3 id="task-title">Задание съёмки</h3><span id="task-status" class="tag">Черновик</span></div>
+        <form id="task-form">
+          <label for="task-name">Название</label>
+          <input id="task-name" maxlength="80" required value="Наблюдение береговой линии">
+          <button id="submit" disabled>Поставить задание в очередь</button>
+        </form>
+        <dl id="conditions" class="readouts"></dl>
+        <p id="feedback" class="caption" role="status"></p>
+        <ol id="log" class="log"></ol>
+      </section>
+      <section class="pane" aria-labelledby="result-title">
+        <div class="section-head"><h3 id="result-title">Продукт съёмки</h3><span id="progress-value" class="caption"></span></div>
+        <progress id="progress" max="1" value="0" aria-label="Передача кадра"></progress>
+        <p id="empty-product" class="caption">Здесь появится кадр после полного приёма файла.</p>
+        <div id="product" hidden>
+          <div class="scene-wrap">
+            <img id="scene" alt="Архивный снимок Краснодарского водохранилища и окружающей местности">
+            <span id="scene-area" class="scene-area" aria-label="Граница учебного участка"><span>Участок съёмки</span></span>
+          </div>
+          <p class="caption">Архивный кадр MODIS Terra, 20.08.2025. Источник <a href="https://www.earthdata.nasa.gov/data/tools/gibs" target="_blank" rel="noreferrer">NASA GIBS</a>.</p>
+          <dl id="product-meta" class="readouts"></dl>
+          <label for="quality">Пригодность для наблюдения</label>
+          <select id="quality">
+            <option value="">Не оценено</option>
+            <option value="clear">Береговая линия различима</option>
+            <option value="partial">Различима частично</option>
+            <option value="unusable">Кадр непригоден</option>
+          </select>
+          <a class="download" href="./scene.jpg" download="OBS-001.jpg">Скачать кадр</a>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
