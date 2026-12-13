@@ -1,11 +1,22 @@
+import { buildTc, buildTm, crc16, hexstr,
+  STATUS_IDLE, STATUS_MOVING, STATUS_HELD, TC_LEN, TM_LEN } from "./protocol.js";
+
 const RATE = 2400;
 const BATTERY_MIN = 30;
 const MEMORY = 512 * 1024;
 const SHOOT_ANGLE = 1;
 const ANGLE_LIMIT = 25;
 const TOLERANCE = 0.5;
+const ACK_DELAY = 1;
+const ACK_TIMEOUT = 3;
+const TM_CADENCE = 5;
+const TM_STALE = 30;
 
 const utc = (seconds) => new Date(seconds * 1000).toISOString();
+const pad3 = (n) => String(n).padStart(3, "0");
+const signed2 = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
+const fixed2 = (v) => v.toFixed(2);
+const hex4 = (v) => v.toString(16).toUpperCase().padStart(4, "0");
 
 export class Mission {
   constructor(orbit) {
@@ -22,6 +33,10 @@ export class Mission {
     this.angle = this.target = this.sequence = 0;
     this.command = this.sample = null;
     this.history = [];
+    this.tcSequence = 0;
+    this.tmSequence = 0;
+    this.lastTmTime = null;
+    this.pendingAck = null;
   }
 
   record(message, at = this.now) {
@@ -43,26 +58,68 @@ export class Mission {
     return this.scenario === "low_power" ? 19 : 78;
   }
 
-  sampleAttitude(at) {
+  sampleAttitude(at, forceTm = false) {
     if (!this.contact(at)) return;
     const round = (angle) => Math.round(angle * 100) / 100;
     this.sample = { time: at, angle: round(this.angle), target: this.target,
       error: round(this.target - this.angle), command: this.command && { ...this.command } };
     if (this.history.at(-1)?.time === at) this.history.pop();
     this.history.push(this.sample);
+    this.emitTm(at, forceTm);
+  }
+
+  emitTm(at, force = false) {
+    if (this.lastTmTime === at) return; // защита от двойного сэмпла на одном отсчёте
+    if (!force && this.lastTmTime != null && at - this.lastTmTime < TM_CADENCE) return; // каданс
+    this.lastTmTime = at;
+    const status = !this.command ? STATUS_IDLE
+      : this.command.status === "moving" ? STATUS_MOVING : STATUS_HELD;
+    const label = status === STATUS_IDLE ? "ОЖИДАНИЕ" : status === STATUS_MOVING ? "ПОВОРОТ" : "УДЕРЖАНИЕ";
+    this.tmSequence++;
+    const frame = buildTm(this.tmSequence, at, this.sample.angle, this.sample.target, status, this.battery());
+    this.record(`TM-${pad3(this.tmSequence)} ← борт: угол ${fixed2(this.sample.angle)}° · ` +
+      `уставка ${fixed2(this.sample.target)}° · статус ${label} · ${TM_LEN} Б · ` +
+      `CRC OK (0x${hex4(crc16(frame.slice(0, -2)))})`, at);
+    this.record(`TM-${pad3(this.tmSequence)} HEX: ${hexstr(frame)}`, at);
+  }
+
+  settleAck(at) {
+    if (!this.pendingAck) return;
+    const pending = this.pendingAck;
+    if (this.scenario === "no_ack") {
+      if (at >= pending.sentAt + ACK_TIMEOUT) {
+        this.record(`TC-${pad3(pending.tc)}: ответ не получен за ${ACK_TIMEOUT} с — сверьте телеметрию`,
+          pending.sentAt + ACK_TIMEOUT);
+        this.pendingAck = null;
+      }
+      return;
+    }
+    if (at >= pending.sentAt + ACK_DELAY) {
+      this.record(`ACK TC-${pad3(pending.tc)}: борт подтвердил приём`, pending.sentAt + ACK_DELAY);
+      this.pendingAck = null;
+    }
   }
 
   setAttitude(value) {
     if (!this.contact()) throw new Error("Команда доступна в открытом сеансе связи");
+    if (this.lastTmTime != null && (this.now - this.lastTmTime) > TM_STALE)
+      throw new Error("Телеметрия устарела — сверьте состояние борта перед командой");
     if (this.battery() < BATTERY_MIN) throw new Error("Борт отклонил поворот: недостаточный заряд батареи");
     if (!Number.isFinite(value) || Math.abs(value) > ANGLE_LIMIT) throw new Error("Допустимый угол: от −25° до +25°");
+    this.tcSequence++;
+    const frame = buildTc(this.tcSequence, this.now, value);
+    this.record(`TC-${pad3(this.tcSequence)} → борт: SET_ATTITUDE ${signed2(value)}° · ${TC_LEN} Б · ` +
+      `CRC OK (0x${hex4(crc16(frame.slice(0, -2)))})`);
+    this.record(`TC-${pad3(this.tcSequence)} HEX: ${hexstr(frame)}`);
     this.target = value;
     this.command = {
       id: "ADCS-" + String(++this.sequence).padStart(3, "0"),
       status: Math.abs(value - this.angle) <= TOLERANCE ? "held" : "moving",
     };
-    this.record(this.command.id + " принята бортом · уставка " + value + "°");
+    this.pendingAck = { tc: this.tcSequence, sentAt: this.now };
     if (this.command.status === "held") this.record(this.command.id + ": фактический угол уже в допуске");
+    // Сбросить страж дедупликации, чтобы TM кадра команды появился сразу после команды.
+    this.lastTmTime = null;
     this.sampleAttitude(this.now);
   }
 
@@ -148,11 +205,13 @@ export class Mission {
 
   advance(expected) {
     const next = this.nextStep();
-    if (!next || (expected !== undefined && next.time !== expected)) throw new Error("Расписание изменилось");
+    if (!next) throw new Error("Сценарий завершён");
+    if (expected !== undefined && next.time !== expected) throw new Error("Расписание изменилось");
     this.advanceAttitude(next.time);
     this.transfer(next.time);
     this.now = next.time;
-    this.sampleAttitude(this.now);
+    this.sampleAttitude(this.now, next.action !== "attitude_sample");
+    this.settleAck(this.now);
     if (next.action === "upload") this.upload();
     if (next.action === "capture") this.capture();
     if (["stored", "transferring"].includes(this.task?.status)) {
@@ -172,7 +231,7 @@ export class Mission {
       case "attitude": this.setAttitude(value); break;
       case "scenario":
         if (this.task || this.now !== this.orbit.start) throw new Error("Выберите сценарий до начала прогона");
-        if (!["normal", "low_power", "interrupted"].includes(value)) throw new Error("Неизвестный сценарий");
+        if (!["normal", "low_power", "interrupted", "no_ack"].includes(value)) throw new Error("Неизвестный сценарий");
         this.scenario = value;
         break;
       case "quality":
@@ -198,7 +257,12 @@ export class Mission {
       now: utc(this.now), time: this.now, point, next: this.nextStep(), task: this.task,
       scenario: this.scenario, log: this.log, contact: this.contact(), visible: Boolean(window), window,
       rate: RATE, telemetry: { battery: this.battery(), minimumBattery: BATTERY_MIN,
-        temperature: 18, memory: MEMORY, at: sampled ? utc(sampled) : null },
+        temperature: 18, memory: MEMORY, at: sampled ? utc(sampled) : null,
+        packet: {
+          at: this.lastTmTime != null ? utc(this.lastTmTime) : null,
+          age: this.lastTmTime != null ? this.now - this.lastTmTime : null,
+          stale: this.lastTmTime != null && (this.now - this.lastTmTime) > TM_STALE,
+        } },
       attitude: { sample: this.sample, history: this.history.slice(-80), limit: ANGLE_LIMIT,
         tolerance: TOLERANCE, shootLimit: SHOOT_ANGLE },
     };

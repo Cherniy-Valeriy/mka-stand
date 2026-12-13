@@ -136,8 +136,11 @@ function render() {
     ["Высота", num(s.point[3]) + " км"], ["Азимут", num(s.point[5]) + "°"],
     ["Угол места", num(s.point[4]) + "°"],
   ]);
-  $("packet").textContent = s.telemetry.at ? "Пакет " + shortTime(s.telemetry.at) + " UTC" +
-    (s.contact ? "" : " · последние полученные данные") : "Ожидание первого пакета";
+  $("packet").textContent = s.telemetry.packet?.at
+    ? "Пакет " + shortTime(s.telemetry.packet.at) + " UTC · " +
+      (s.telemetry.packet.stale ? "устарело" : "(" + s.telemetry.packet.age + " с назад)") +
+      (s.contact ? "" : " · последние полученные данные")
+    : "Ожидание первого пакета";
   readouts("telemetry", s.telemetry.at ? [
     ["Заряд батареи", s.telemetry.battery + " %"], ["Температура камеры", s.telemetry.temperature + " °C"],
     ["Свободная память на момент проверки", size(s.telemetry.memory)],
