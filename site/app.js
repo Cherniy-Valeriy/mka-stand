@@ -1,4 +1,4 @@
-import { Mission } from "./mission.mjs";
+import { Mission } from "./mission.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");

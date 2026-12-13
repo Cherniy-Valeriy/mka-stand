@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
-import { Mission } from "../site/mission.mjs";
+import { Mission } from "../site/mission.js";
 
 const orbit = JSON.parse(readFileSync(new URL("../site/orbit.json", import.meta.url), "utf8"));
 const photo = new URL("../site/scene.jpg", import.meta.url);
